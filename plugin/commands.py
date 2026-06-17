@@ -628,6 +628,8 @@ class CopilotConversationChatCommand(CopilotTextCommand):
                 "hideText": False,
                 "warnings": [],
             })
+        selected_model = view.settings().get("copilot_chat_model")
+
         req_params: dict[str, Any] = {
             "turns": [{"request": msg}],
             "capabilities": {
@@ -637,6 +639,7 @@ class CopilotConversationChatCommand(CopilotTextCommand):
             "workDoneToken": f"copilot_chat://{window.id()}",
             "computeSuggestions": True,
             "source": "panel",
+            "model": selected_model,
         }
         session.send_request(
             Request(REQ_CONVERSATION_CREATE, req_params),
@@ -670,11 +673,20 @@ class CopilotConversationChatCommand(CopilotTextCommand):
 
         if not (view := find_view_by_id(wcm.last_active_view_id)):
             return
+
         user_prompts: list[CopilotUserDefinedPromptTemplates] = session.config.settings.get("prompts") or []
         is_template, msg = preprocess_chat_message(view, msg, user_prompts)
         views = [sv.view for sv in session.session_views_async() if sv.view.id() != view.id()]
+
         if not (request := prepare_conversation_turn_request(wcm.conversation_id, wcm.window.id(), msg, view, views)):
             return
+
+        selected_model = view.settings().get("copilot_chat_model")
+        if not selected_model:
+            status_message("No chat model selected", icon="❌")
+            return
+
+        request["model"] = selected_model
 
         wcm.append_conversation_entry({
             "kind": plugin.get_account_status().user or "user",
@@ -686,6 +698,7 @@ class CopilotConversationChatCommand(CopilotTextCommand):
             "hideText": False,
             "warnings": [],
         })
+
         session.send_request(
             Request(REQ_CONVERSATION_TURN, request),
             lambda _: wcm.prompt(callback=lambda x: self._on_prompt(plugin, session, x)),
@@ -1025,8 +1038,19 @@ class CopilotModelsCommand(CopilotTextCommand):
     def _set_model_policy(self, index: int, models: list[CopilotModel]) -> None:
         if index == -1:
             return
-        model_id = models[index]["id"]
-        self.view.run_command("copilot_set_model_policy", {"model": model_id, "status": "enabled"})
+
+        model = models[index]
+        model_id = model.get("id")
+        model_family = model.get("modelFamily")
+
+        selected_model = model_id or model_family
+        if not selected_model:
+            status_message("Selected model is invalid", icon="❌")
+            return
+
+        self.view.settings().set("copilot_chat_model", selected_model)
+        status_message(f'Selected chat model: {selected_model}', icon="✅")
+
 
 
 class CopilotCodeReviewCommand(CopilotTextCommand):
